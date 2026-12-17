@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>月の満ち欠けAR</title>
+<meta name="claude:search" content="スマートフォンを持って体を回すと、自分のまわりに並んだ月の満ち欠けが見えるARシミュレーション。太陽の光を受けた月が、見る方向によって新月・上弦・満月・下弦と形を変える。カメラ映像とジャイロに対応し、使えない環境では指でドラッグして見回せる。理科の月の満ち欠けの学習教材、プラネタリウム風の体験ページ。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#070b1a;--ink:#f3f1ea;--sub:#a9b0c6;--sun:#ffb72b;--moon:#e8e3d3;--panel:rgba(7,11,26,.72)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow:hidden;touch-action:none}
+button{font:inherit;color:inherit;border:0;cursor:pointer;min-height:44px;border-radius:12px}
+button:focus-visible{outline:2px solid var(--sun);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+#reticle{position:fixed;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:1.5px solid rgba(255,255,255,.7);border-radius:50%;pointer-events:none}
+</style>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+<div id="reticle"></div>
+
+<style>
+#top{position:fixed;top:0;left:0;right:0;padding:max(12px,env(safe-area-inset-top)) 16px 10px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none}
+#top h1{font-size:20px;line-height:1.1;margin:0;font-weight:700;text-shadow:0 1px 6px #000}
+#top p{margin:2px 0 0;font-size:13px;color:var(--sub);text-shadow:0 1px 6px #000}
+#map{width:112px;height:112px;border-radius:50%;background:var(--panel);flex:none}
+</style>
+<header id="top">
+<div><h1>月の満ち欠けAR</h1><p id="modeTxt">指でドラッグして見回せます</p></div>
+<canvas id="map" width="224" height="224" aria-label="真上から見た位置関係"></canvas>
+</header>
+
+<style>
+#hud{position:fixed;left:0;right:0;bottom:0;padding:12px 16px max(14px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(7,11,26,.85) 30%)}
+#read{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+#phase{font-size:34px;font-weight:700;line-height:1.05}
+#side{font-size:15px;color:var(--sub)}
+#side b{color:var(--sun);font-weight:700}
+#btns{display:flex;gap:8px;flex-wrap:wrap}
+#btns button{background:rgba(255,255,255,.12);padding:0 14px;font-size:14px}
+#btns button.on{background:var(--moon);color:#141414}
+</style>
+<section id="hud">
+<div id="read"><span id="phase">上弦の月</span><span id="side">太陽は<b>右</b>側・<span id="pct">50</span>%が光る</span></div>
+<div id="btns">
+<button id="bSun">今の向きを太陽にする</button>
+<button id="bRing" class="on">8つの月</button>
+<button id="bHand">手に持つボール</button>
+</div>
+</section>
+
+<style>
+#intro{position:fixed;inset:0;background:rgba(7,11,26,.94);display:flex;align-items:center;justify-content:center;padding:24px}
+#intro div{max-width:420px}
+#intro h2{font-size:32px;line-height:1.1;margin:0 0 12px}
+#intro p{margin:0 0 12px;color:var(--sub)}
+#intro .go{width:100%;background:var(--sun);color:#1c1400;font-weight:700;font-size:17px;margin-top:8px}
+#intro .alt{width:100%;background:transparent;border:1px solid rgba(255,255,255,.25);margin-top:8px}
+#intro small{display:block;margin-top:14px;font-size:13px;color:var(--sub)}
+#msg{position:fixed;left:16px;right:16px;top:140px;background:var(--panel);border-radius:12px;padding:12px 14px;font-size:14px;display:none}
+</style>
+<div id="intro"><div>
+<h2>体を回して、<br>月の形を見る</h2>
+<p>あなたは地球の上に立っています。まわりには月が浮かび、遠くの太陽が光を当てています。</p>
+<p>スマホを持ってその場でゆっくり一回転してください。向いた方向によって、月の光る側と形が変わります。</p>
+<button class="go" id="bStart">カメラとセンサーで始める</button>
+<button class="alt" id="bDrag">ドラッグで見る</button>
+<small>実際の太陽をカメラ越しに直接見ないでください。歩きながら使わず、周囲に気をつけてください。</small>
+</div></div>
+<div id="msg" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('gl'),video=$('cam');
+const renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(65,1,0.1,200);
+camera.rotation.order='YXZ';
+const world=new THREE.Group();scene.add(world);
+
+const starGeo=new THREE.BufferGeometry(),sp=[];
+for(let i=0;i<900;i++){const u=Math.random()*2-1,t=Math.random()*Math.PI*2,r=90,s=Math.sqrt(1-u*u);sp.push(r*s*Math.cos(t),r*u,r*s*Math.sin(t))}
+starGeo.setAttribute('position',new THREE.Float32BufferAttribute(sp,3));
+const stars=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xffffff,size:0.35,sizeAttenuation:true}));
+world.add(stars);
+
+const SUNPOS=new THREE.Vector3(0,3,-40);
+const sun=new THREE.Mesh(new THREE.SphereGeometry(2.2,32,16),new THREE.MeshBasicMaterial({color:0xffc23d}));
+sun.position.copy(SUNPOS);world.add(sun);
+const halo=new THREE.Mesh(new THREE.SphereGeometry(3.4,32,16),new THREE.MeshBasicMaterial({color:0xffb72b,transparent:true,opacity:.18}));
+halo.position.copy(SUNPOS);world.add(halo);
+const light=new THREE.DirectionalLight(0xffffff,1.35);
+light.position.copy(SUNPOS);world.add(light);world.add(light.target);
+scene.add(new THREE.AmbientLight(0xffffff,0.05));
+
+function label(text,size){
+const c=document.createElement('canvas'),x=c.getContext('2d');c.width=512;c.height=128;
+x.font='700 64px "Zen Kaku Gothic New",sans-serif';x.textAlign='center';x.textBaseline='middle';
+x.lineWidth=10;x.strokeStyle='rgba(0,0,0,.75)';x.strokeText(text,256,64);x.fillStyle='#fff';x.fillText(text,256,64);
+const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false,transparent:true}));
+s.scale.set(size*4,size,1);return s}
+const sl=label('太陽',1.6);sl.position.set(0,6.6,-40);world.add(sl);
+
+const moonMat=new THREE.MeshLambertMaterial({color:0xe8e3d3});
+const moonGeo=new THREE.SphereGeometry(0.55,48,32);
+const NAMES=['新月','三日月','上弦の月','満ちていく月','満月','欠けていく月','下弦の月','有明の月'];
+const ring=new THREE.Group();world.add(ring);
+NAMES.forEach((n,k)=>{const th=k*Math.PI/4,R=6;
+const m=new THREE.Mesh(moonGeo,moonMat);m.position.set(-Math.sin(th)*R,0,-Math.cos(th)*R);ring.add(m);
+const l=label(n,0.42);l.position.set(m.position.x,-0.95,m.position.z);ring.add(l)});
+const hand=new THREE.Mesh(moonGeo,moonMat);hand.visible=false;scene.add(hand);
+
+let mode='ring',useGyro=false,yaw=0,pitch=0,ori=null;
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+const zee=new THREE.Vector3(0,0,1),eul=new THREE.Euler(),q0=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5)),D=Math.PI/180;
+addEventListener('deviceorientation',e=>{if(e.alpha!==null)ori=e});
+function applyGyro(){if(!ori)return;
+const so=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+eul.set(ori.beta*D,ori.alpha*D,-ori.gamma*D,'YXZ');camera.quaternion.setFromEuler(eul);
+camera.quaternion.multiply(q1);camera.quaternion.multiply(q0.setFromAxisAngle(zee,-so*D))}
+
+let drag=null;
+cv.addEventListener('pointerdown',e=>{if(useGyro&&ori)return;drag={x:e.clientX,y:e.clientY,yaw,pitch};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;yaw=drag.yaw+(e.clientX-drag.x)*0.006;pitch=Math.max(-1.2,Math.min(1.2,drag.pitch+(e.clientY-drag.y)*0.005))});
+cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('pointercancel',()=>drag=null);
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')yaw+=0.1;if(e.key==='ArrowRight')yaw-=0.1});
+
+function say(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>m.style.display='none',7000)}
+
+async function start(){
+$('intro').style.display='none';let gyroOK=false,camOK=false;
+try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){gyroOK=(await DeviceOrientationEvent.requestPermission())==='granted'}else gyroOK=typeof DeviceOrientationEvent!=='undefined'}catch(e){gyroOK=false}
+try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});video.srcObject=st;video.style.display='block';camOK=true;stars.visible=false}catch(e){camOK=false}
+useGyro=gyroOK;
+setTimeout(()=>{if(!ori){useGyro=false;$('modeTxt').textContent='指でドラッグして見回せます';
+say(camOK?'向きのセンサーが使えないため、ドラッグで見回してください。':'この画面ではカメラと向きのセンサーが使えません。指でドラッグして見回してください。httpsで公開したページをスマホのブラウザで開くと、ARで使えます。')}
+else{$('modeTxt').textContent=camOK?'カメラとセンサーで表示中':'センサーで表示中（カメラなし）';say('太陽にしたい方向を向いて「今の向きを太陽にする」を押すと始めやすくなります。')}},1200);
+}
+$('bStart').onclick=start;
+$('bDrag').onclick=()=>{$('intro').style.display='none';useGyro=false};
+$('bSun').onclick=()=>{const e=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ');world.rotation.y=e.y};
+function setMode(m){mode=m;ring.visible=m==='ring';hand.visible=m==='hand';$('bRing').classList.toggle('on',m==='ring');$('bHand').classList.toggle('on',m==='hand')}
+$('bRing').onclick=()=>setMode('ring');$('bHand').onclick=()=>setMode('hand');
+
+function phaseName(t){if(t<15||t>345)return'新月';if(t<75)return'三日月';if(t<=105)return'上弦の月';if(t<165)return'満ちていく月';if(t<=195)return'満月';if(t<255)return'欠けていく月';if(t<=285)return'下弦の月';return'有明の月'}
+
+const mc=$('map'),mx=mc.getContext('2d');
+function drawMap(th){const W=224,c=W/2,R=70;mx.clearRect(0,0,W,W);
+mx.strokeStyle='rgba(255,255,255,.3)';mx.setLineDash([5,5]);mx.lineWidth=2;mx.beginPath();mx.arc(c,c,R,0,7);mx.stroke();mx.setLineDash([]);
+mx.fillStyle='#ffb72b';mx.beginPath();mx.arc(c,14,10,0,7);mx.fill();
+mx.fillStyle='#3d8bdd';mx.beginPath();mx.arc(c,c,12,0,7);mx.fill();
+const a=th*D,px=c-Math.sin(a)*R,py=c-Math.cos(a)*R;
+mx.strokeStyle='rgba(255,255,255,.7)';mx.beginPath();mx.moveTo(c,c);mx.lineTo(px,py);mx.stroke();
+mx.fillStyle='#3a3a40';mx.beginPath();mx.arc(px,py,13,0,7);mx.fill();
+mx.fillStyle='#e8e3d3';mx.beginPath();mx.arc(px,py,13,Math.PI,0);mx.fill()}
+
+const f=new THREE.Vector3(),s=new THREE.Vector3();let lastTh=-1;
+function frame(){
+if(useGyro&&ori)applyGyro();else{camera.rotation.set(pitch,yaw,0)}
+f.set(0,0,-1).applyQuaternion(camera.quaternion);f.y=0;if(f.lengthSq()<1e-6)f.set(0,0,-1);f.normalize();
+s.set(0,0,-1).applyAxisAngle(new THREE.Vector3(0,1,0),world.rotation.y);
+let th=Math.atan2(s.z*f.x-s.x*f.z,s.x*f.x+s.z*f.z)/D;th=(th+360)%360;
+if(mode==='hand'){hand.position.copy(f).multiplyScalar(3).setY(camera.position.y+new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).y*3)}
+if(Math.round(th)!==lastTh){lastTh=Math.round(th);
+$('phase').textContent=phaseName(th);
+const sn=Math.sin(th*D),cs=Math.cos(th*D);
+$('side').firstChild.textContent='太陽は';
+$('side').querySelector('b').textContent=Math.abs(sn)<0.26?(cs>0?'月の向こう':'背中'):(sn>0?'右':'左');
+$('pct').textContent=Math.round((1-cs)/2*100);
+drawMap(th)}
+renderer.render(scene,camera);requestAnimationFrame(frame)}
+yaw=Math.PI/2;requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
